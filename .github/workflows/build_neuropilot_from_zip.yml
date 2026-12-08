@@ -46,6 +46,54 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Fix outdated backup restore assertion
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          p = Path("tools/study_web_smoke.py")
+          s = p.read_text(encoding="utf-8")
+
+          old = "        page.get_by_text('2/49',exact=True).wait_for()"
+          new = "        page.get_by_text(f'2/{total}',exact=True).wait_for()"
+
+          assert s.count(old) == 1, "Unexpected smoke-test version"
+          s = s.replace(old, new)
+
+          anchor = "        page.get_by_role('button',name='Create backup text').click()"
+          assert s.count(anchor) == 1
+
+          s = s.replace(
+              anchor,
+              "        total=page.evaluate('NP_CATALOG.chapters.reduce((n,c)=>n+c.questions.length,0)')\n"
+              + new + "\n" + anchor
+          )
+
+          anchor = "        page.get_by_role('button',name='Reset practice history').click()"
+          assert s.count(anchor) == 1
+
+          s = s.replace(
+              anchor,
+              anchor + "\n        page.get_by_text(f'0/{total}',exact=True).wait_for()"
+          )
+
+          anchor = "        assert not errors,errors"
+          assert s.count(anchor) == 1
+
+          s = s.replace(
+              anchor,
+              "        page.get_by_text('0 recalled · 1 need revision (self-rated)',exact=True).wait_for()\n"
+              + anchor
+          )
+
+          compile(s, str(p), "exec")
+          p.write_text(s, encoding="utf-8")
+
+          print("Backup/restore smoke test now uses the loaded catalog size.")
+          PY
+
       - name: JavaScript regression tests
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
@@ -65,6 +113,7 @@ jobs:
           python -m unittest discover -s tests -p test_study_catalog.py
 
       - name: Install Chromium
+        id: chromium
         run: python -m playwright install --with-deps chromium
 
       - name: Study browser smoke test
@@ -72,9 +121,11 @@ jobs:
         run: python tools/study_web_smoke.py
 
       - name: Visual Lab browser smoke test
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         working-directory: ${{ env.PROJECT_DIR }}
         run: python tools/visual_lab_smoke.py
 
       - name: Cognitive Studio and Concept Graph browser test
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         working-directory: ${{ env.PROJECT_DIR }}
         run: python tools/cognitive_studio_smoke.py
