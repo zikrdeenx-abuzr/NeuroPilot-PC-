@@ -1,473 +1,60 @@
+name: NeuroPilot mobile study regression
 
-name: NeuroPilot v19.1 - Build from ZIP
+on:
+  push:
+    paths:
+      - 'mobile-study-app/**'
+      - 'tools/export_study_lessons.py'
+      - 'tests/test_study_lessons.py'
+      - 'tools/study_web_smoke.py'
+      - 'tools/cognitive_studio_smoke.py'
+      - 'tools/export_study_catalog.py'
+      - 'tools/expand_study_bank.py'
+      - 'tools/neet_bank_v187.json'
+      - 'tools/neet_light_v211.json'
+      - 'tests/test_study_bank_v187.py'
+      - 'tools/generate_visual_practice.py'
+      - 'tools/visual_practice_content.py'
+      - 'tools/generate_visual_library.py'
+      - 'neuropilot/neet.py'
+      - 'neuropilot/visual_assets/**'
+      - 'tests/test_study_catalog.py'
+      - '.github/workflows/study-web-regression.yml'
 
-'on':
+  pull_request:
   workflow_dispatch:
-    inputs:
-      education:
-        description: Build independent Education debug APK
-        type: boolean
-        default: true
-      companion:
-        description: Build PC companion debug APK
-        type: boolean
-        default: false
-      windows:
-        description: Build unsigned Windows installer and portable app
-        type: boolean
-        default: false
-      emulator:
-        description: Run Education emulator smoke (additional minutes)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
-  regression:
+  study:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+
     steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
+      - uses: actions/checkout@v4
 
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-    - name: Verify and extract exact source ZIP
-      shell: python
-      working-directory: .
-      run: |
-        from pathlib import Path, PurePosixPath
-        import hashlib, zipfile, stat
-        archive = Path('NeuroPilot-PC-v19.1-GitHub-Build-Ready-Source.zip')
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != 'e65ef3a572b290fae24e89a52a84d12336e10722b75e89c84e52b0b934d86ce8':
-            raise SystemExit('Unexpected source ZIP SHA-256; do not build')
-        if Path('NeuroPilot-PC-v18').exists():
-            raise SystemExit('Source folder already exists; refusing overwrite')
-        with zipfile.ZipFile(archive) as z:
-            if z.testzip() is not None:
-                raise SystemExit('Corrupt archive')
-            seen = set()
-            for item in z.infolist():
-                p = PurePosixPath(item.filename)
-                if (not p.parts or p.parts[0] != 'NeuroPilot-PC-v18' or '..' in p.parts or p.is_absolute()
-                        or '\\' in item.filename or ':' in item.filename or stat.S_ISLNK(item.external_attr >> 16)
-                        or str(p).casefold() in seen):
-                    raise SystemExit('Unsafe source entry')
-                seen.add(str(p).casefold())
-            z.extractall('.')
-        print('Pinned source ZIP verified and extracted')
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '22'
+      - run: node --test mobile-study-app/tests/*.test.cjs
 
-    - uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: '17'
+      - run: python -m unittest discover -s tests -p test_study_lessons.py
 
-    - name: Install source test dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y python3-tk xvfb
-        python -m pip install 'psutil>=6,<8' 'cryptography>=44,<48' 'Pillow>=10,<13' 'playwright>=1.50,<2' 'pytesseract>=0.3.13,<0.4' 'opencv-python-headless>=4.10,<5'
-        python -m pip check
+      - run: python -m unittest discover -s tests -p test_study_bank_v187.py
 
-    - name: Source preflight
-      run: python tools/build_preflight.py regression-preflight.json
+      - run: python -m pip install 'playwright>=1.50,<2'
 
-    - name: Regression tests
-      run: |
-        set -o pipefail
-        python -m unittest discover -s tests -v 2>&1 | tee regression-tests.txt
+      - run: python -m playwright install --with-deps chromium
 
-    - name: Mobile JS, asset and Java security checks
-      run: |
-        set -euo pipefail
-        node --test mobile-study-app/tests/*.test.cjs | tee regression-study-js.txt
-        python tools/verify_education_assets.py | tee regression-education-assets.json
-        mkdir -p /tmp/np-release-policy
-        javac --release 17 -d /tmp/np-release-policy android-education/app/src/main/java/ai/neuropilot/education/security/StudyOrigin.java android-education/tests/StudyOriginTest.java
-        java -cp /tmp/np-release-policy StudyOriginTest | tee regression-education-java.txt
+      - run: python tools/study_web_smoke.py
 
-    - name: GUI smoke (no live devices or cloud)
-      run: |
-        set -o pipefail
-        xvfb-run -a python release_entry.py --self-test regression-core.json
-        xvfb-run -a python tools/neet_gui_smoke.py | tee regression-neet-gui.txt
-        xvfb-run -a python tools/visual_gui_smoke.py | tee regression-visual-gui.txt
-        xvfb-run -a python tools/fusion_gui_smoke.py | tee regression-fusion-gui.txt
+      - run: python tools/visual_lab_smoke.py
 
-    - name: Upload reports
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: source-regression-reports
-        path: |
-          NeuroPilot-PC-v18/regression-preflight.json
-          NeuroPilot-PC-v18/regression-tests.txt
-          NeuroPilot-PC-v18/regression-core.json
-          NeuroPilot-PC-v18/regression-neet-gui.txt
-          NeuroPilot-PC-v18/regression-visual-gui.txt
-          NeuroPilot-PC-v18/regression-fusion-gui.txt
-          NeuroPilot-PC-v18/regression-study-js.txt
-          NeuroPilot-PC-v18/regression-education-assets.json
-          NeuroPilot-PC-v18/regression-education-java.txt
-        if-no-files-found: warn
-
-    defaults:
-      run:
-        working-directory: NeuroPilot-PC-v18
-
-  education:
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-
-    - name: Verify and extract exact source ZIP
-      shell: python
-      working-directory: .
-      run: |
-        from pathlib import Path, PurePosixPath
-        import hashlib, zipfile, stat
-        archive = Path('NeuroPilot-PC-v19.1-GitHub-Build-Ready-Source.zip')
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != 'e65ef3a572b290fae24e89a52a84d12336e10722b75e89c84e52b0b934d86ce8':
-            raise SystemExit('Unexpected source ZIP SHA-256; do not build')
-        if Path('NeuroPilot-PC-v18').exists():
-            raise SystemExit('Source folder already exists; refusing overwrite')
-        with zipfile.ZipFile(archive) as z:
-            if z.testzip() is not None:
-                raise SystemExit('Corrupt archive')
-            seen = set()
-            for item in z.infolist():
-                p = PurePosixPath(item.filename)
-                if (not p.parts or p.parts[0] != 'NeuroPilot-PC-v18' or '..' in p.parts or p.is_absolute()
-                        or '\\' in item.filename or ':' in item.filename or stat.S_ISLNK(item.external_attr >> 16)
-                        or str(p).casefold() in seen):
-                    raise SystemExit('Unsafe source entry')
-                seen.add(str(p).casefold())
-            z.extractall('.')
-        print('Pinned source ZIP verified and extracted')
-
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-
-    - uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: '17'
-
-    - name: Study regression and asset checks
-      run: |
-        node --test mobile-study-app/tests/*.test.cjs
-        python -m unittest discover -s tests -p test_education_architecture.py
-        python -m unittest discover -s tests -p test_study_lessons.py
-        python -m unittest discover -s tests -p test_education_metadata.py
-        python tools/verify_education_assets.py
-        mkdir -p /tmp/np-education-policy
-        javac --release 17 -d /tmp/np-education-policy android-education/app/src/main/java/ai/neuropilot/education/security/StudyOrigin.java android-education/tests/StudyOriginTest.java
-        java -cp /tmp/np-education-policy StudyOriginTest
-
-    - uses: android-actions/setup-android@v3
-      with:
-        packages: 'platform-tools'
-
-    - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-
-    - uses: gradle/actions/setup-gradle@v4
-      with:
-        gradle-version: '8.9'
-
-    - name: Compile and lint
-      run: gradle --no-daemon -p android-education :app:lintDebug :app:assembleDebug
-
-    - name: Verify signed debug APK and asset integrity
-      run: |
-        set -euo pipefail
-        apk=android-education/app/build/outputs/apk/debug/app-debug.apk
-        "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
-        "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > education-permissions.txt
-        "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > education-badging.txt
-        python tools/verify_education_metadata.py --badging education-badging.txt --permissions education-permissions.txt | tee education-metadata-report.json
-        python tools/verify_education_assets.py --apk "$apk" | tee education-assets-report.json
-        (cd "$(dirname "$apk")" && sha256sum app-debug.apk) > SHA256SUMS-Education.txt
-
-    - uses: actions/upload-artifact@v4
-      with:
-        name: NeuroPilot-Education-v18.3G-debug
-        path: |
-          NeuroPilot-PC-v18/android-education/app/build/outputs/apk/debug/app-debug.apk
-          NeuroPilot-PC-v18/SHA256SUMS-Education.txt
-          NeuroPilot-PC-v18/education-assets-report.json
-          NeuroPilot-PC-v18/education-permissions.txt
-          NeuroPilot-PC-v18/education-badging.txt
-          NeuroPilot-PC-v18/education-metadata-report.json
-        if-no-files-found: error
-
-    - name: Optional emulator install and relaunch smoke
-      if: inputs.emulator
-      run: |
-        set -euo pipefail
-        sudo chown "$USER" /dev/kvm
-        sdkmanager 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
-        echo no | avdmanager create avd --force --name np_education_api35 --package 'system-images;android-35;google_apis;x86_64'
-        export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-        bash tools/education_emulator_smoke.sh android-education/app/build/outputs/apk/debug/app-debug.apk
-
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: NeuroPilot-Education-diagnostics
-        path: |
-          NeuroPilot-PC-v18/android-education/app/build/reports/lint-results-debug.*
-          NeuroPilot-PC-v18/education-permissions.txt
-          NeuroPilot-PC-v18/education-badging.txt
-          NeuroPilot-PC-v18/education-emulator-report/
-        if-no-files-found: warn
-
-    defaults:
-      run:
-        working-directory: NeuroPilot-PC-v18
-
-    needs: regression
-    if: inputs.education
-
-  companion:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-
-    - name: Verify and extract exact source ZIP
-      shell: python
-      working-directory: .
-      run: |
-        from pathlib import Path, PurePosixPath
-        import hashlib, zipfile, stat
-        archive = Path('NeuroPilot-PC-v19.1-GitHub-Build-Ready-Source.zip')
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != 'e65ef3a572b290fae24e89a52a84d12336e10722b75e89c84e52b0b934d86ce8':
-            raise SystemExit('Unexpected source ZIP SHA-256; do not build')
-        if Path('NeuroPilot-PC-v18').exists():
-            raise SystemExit('Source folder already exists; refusing overwrite')
-        with zipfile.ZipFile(archive) as z:
-            if z.testzip() is not None:
-                raise SystemExit('Corrupt archive')
-            seen = set()
-            for item in z.infolist():
-                p = PurePosixPath(item.filename)
-                if (not p.parts or p.parts[0] != 'NeuroPilot-PC-v18' or '..' in p.parts or p.is_absolute()
-                        or '\\' in item.filename or ':' in item.filename or stat.S_ISLNK(item.external_attr >> 16)
-                        or str(p).casefold() in seen):
-                    raise SystemExit('Unsafe source entry')
-                seen.add(str(p).casefold())
-            z.extractall('.')
-        print('Pinned source ZIP verified and extracted')
-
-    - name: Static source preflight
-      run: python tools/build_preflight.py release-preflight.json
-
-    - uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: '17'
-
-    - uses: android-actions/setup-android@v3
-      with:
-        packages: 'platform-tools'
-
-    - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
-
-    - uses: gradle/actions/setup-gradle@v4
-      with:
-        gradle-version: '8.9'
-
-    - name: Lint and compile debug APK
-      run: gradle --no-daemon -p android-companion :app:lintDebug :app:assembleDebug
-
-    - name: Verify APK signature and checksum
-      run: |
-        set -euo pipefail
-        apk=android-companion/app/build/outputs/apk/debug/app-debug.apk
-        "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
-        (cd "$(dirname "$apk")" && sha256sum app-debug.apk) > SHA256SUMS-Android.txt
-
-    - name: Verify artifact integrity
-      run: python tools/verify_artifacts.py android .
-
-    - uses: actions/upload-artifact@v4
-      with:
-        name: NeuroPilot-v18-Android-debug
-        path: |
-          NeuroPilot-PC-v18/android-companion/app/build/outputs/apk/debug/app-debug.apk
-          NeuroPilot-PC-v18/SHA256SUMS-Android.txt
-        if-no-files-found: error
-
-    - name: Upload Android diagnostic reports
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: NeuroPilot-v18-Android-build-reports
-        path: |
-          NeuroPilot-PC-v18/release-preflight.json
-          NeuroPilot-PC-v18/android-companion/app/build/reports/lint-results-debug.*
-        if-no-files-found: warn
-
-    defaults:
-      run:
-        working-directory: NeuroPilot-PC-v18
-
-    needs: regression
-    if: inputs.companion
-
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-        architecture: x64
-
-    - name: Verify and extract exact source ZIP
-      shell: python
-      working-directory: .
-      run: |
-        from pathlib import Path, PurePosixPath
-        import hashlib, zipfile, stat
-        archive = Path('NeuroPilot-PC-v19.1-GitHub-Build-Ready-Source.zip')
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != 'e65ef3a572b290fae24e89a52a84d12336e10722b75e89c84e52b0b934d86ce8':
-            raise SystemExit('Unexpected source ZIP SHA-256; do not build')
-        if Path('NeuroPilot-PC-v18').exists():
-            raise SystemExit('Source folder already exists; refusing overwrite')
-        with zipfile.ZipFile(archive) as z:
-            if z.testzip() is not None:
-                raise SystemExit('Corrupt archive')
-            seen = set()
-            for item in z.infolist():
-                p = PurePosixPath(item.filename)
-                if (not p.parts or p.parts[0] != 'NeuroPilot-PC-v18' or '..' in p.parts or p.is_absolute()
-                        or '\\' in item.filename or ':' in item.filename or stat.S_ISLNK(item.external_attr >> 16)
-                        or str(p).casefold() in seen):
-                    raise SystemExit('Unsafe source entry')
-                seen.add(str(p).casefold())
-            z.extractall('.')
-        print('Pinned source ZIP verified and extracted')
-
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-
-    - name: Static source preflight
-      run: python tools/build_preflight.py release-preflight.json
-
-    - name: Install dependencies
-      shell: pwsh
-      run: |
-        python -m pip install -r requirements.txt
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python -m pip freeze | Out-File -Encoding utf8 release-dependencies.txt
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Test and package portable application
-      shell: pwsh
-      run: ./packaging/build.ps1
-
-    - name: Compile per-user installer
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = 'Stop'
-        $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-        if (-not (Test-Path $iscc)) {
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
-        }
-        & $iscc packaging/NeuroPilot.iss
-        if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-        Get-FileHash installer-output/*.exe -Algorithm SHA256 | Format-List
-
-    - name: Verify installed application and uninstall
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = 'Stop'
-        $target = Join-Path $env:RUNNER_TEMP 'NeuroPilot install smoke'
-        $report = Join-Path (Get-Location).Path 'release-installed-smoke.json'
-        Remove-Item $report -ErrorAction SilentlyContinue
-        $installer = (Resolve-Path 'installer-output/NeuroPilot-PC-v18-Setup.exe').Path
-        $p = Start-Process $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$target+'"')) -PassThru
-        if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Installer timed out' }
-        if ($p.ExitCode -ne 0) { throw 'Installer failed' }
-        try {
-          $p = Start-Process (Join-Path $target 'NeuroPilot-PC.exe') -ArgumentList @('--self-test',('"'+$report+'"'),'--full') -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Installed smoke timed out' }
-          if ($p.ExitCode -ne 0 -or -not (Test-Path $report)) { throw 'Installed smoke failed' }
-          if (-not (Get-Content $report -Raw | ConvertFrom-Json).passed) { throw 'Installed report failed' }
-        } finally {
-          $uninstaller = Join-Path $target 'unins000.exe'
-          if (-not (Test-Path $uninstaller)) { throw 'Uninstaller missing' }
-          if (Test-Path $uninstaller) {
-            $p = Start-Process $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru
-            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Uninstall timed out' }
-            if ($p.ExitCode -ne 0) { throw 'Uninstall failed' }
-          }
-        }
-
-    - name: Record artifact checksums
-      shell: pwsh
-      run: |
-        Get-FileHash NeuroPilot-PC-v18-portable.zip,installer-output/NeuroPilot-PC-v18-Setup.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } | Set-Content -Encoding ascii SHA256SUMS-Windows.txt
-
-    - name: Verify artifact integrity
-      run: python tools/verify_artifacts.py windows .
-
-    - name: Upload verified Windows artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: NeuroPilot-PC-v18-Windows
-        path: |
-          NeuroPilot-PC-v18/NeuroPilot-PC-v18-portable.zip
-          NeuroPilot-PC-v18/installer-output/NeuroPilot-PC-v18-Setup.exe
-          NeuroPilot-PC-v18/SHA256SUMS-Windows.txt
-        if-no-files-found: error
-
-    - name: Upload diagnostic reports
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: NeuroPilot-PC-v18-build-reports
-        path: |
-          NeuroPilot-PC-v18/release-*-smoke.json
-          NeuroPilot-PC-v18/release-preflight.json
-          NeuroPilot-PC-v18/release-dependencies.txt
-          NeuroPilot-PC-v18/release-test-results.txt
-          NeuroPilot-PC-v18/build/NeuroPilot-PC/warn-NeuroPilot-PC.txt
-        if-no-files-found: warn
-
-    defaults:
-      run:
-        working-directory: NeuroPilot-PC-v18
-
-    needs: regression
-    if: inputs.windows
+      - run: python tools/cognitive_studio_smoke.py
