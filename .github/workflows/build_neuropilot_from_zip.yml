@@ -1,28 +1,12 @@
 name: NeuroPilot mobile study regression
 
 on:
+  workflow_dispatch:
   push:
     paths:
-      - 'mobile-study-app/**'
-      - 'tools/export_study_lessons.py'
-      - 'tests/test_study_lessons.py'
-      - 'tools/study_web_smoke.py'
-      - 'tools/cognitive_studio_smoke.py'
-      - 'tools/export_study_catalog.py'
-      - 'tools/expand_study_bank.py'
-      - 'tools/neet_bank_v187.json'
-      - 'tools/neet_light_v211.json'
-      - 'tests/test_study_bank_v187.py'
-      - 'tools/generate_visual_practice.py'
-      - 'tools/visual_practice_content.py'
-      - 'tools/generate_visual_library.py'
-      - 'neuropilot/neet.py'
-      - 'neuropilot/visual_assets/**'
-      - 'tests/test_study_catalog.py'
-      - '.github/workflows/study-web-regression.yml'
-
+      - 'NeuroPilot-PC-*-Source.zip'
+      - '.github/workflows/build_neuropilot_from_zip.yml'
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,10 +14,29 @@ permissions:
 jobs:
   study:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Extract source ZIP and verify structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="NeuroPilot-PC-v21.1A2-Light-Reaction-Diagnostics-Source.zip"
+          test -f "$ZIP"
+          unzip -tq "$ZIP"
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
+          cd extracted/NeuroPilot-PC-v18
+          test -d mobile-study-app/tests
+          test -f tests/test_study_lessons.py
+          test -f tests/test_study_bank_v187.py
+          test -f tests/test_study_catalog.py
+          test -f tools/study_web_smoke.py
+          test -f tools/visual_lab_smoke.py
+          test -f tools/cognitive_studio_smoke.py
+          echo "PROJECT_DIR=$PWD" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -43,18 +46,35 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: node --test mobile-study-app/tests/*.test.cjs
+      - name: JavaScript regression tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          node --test mobile-study-app/tests/*.test.cjs
 
-      - run: python -m unittest discover -s tests -p test_study_lessons.py
+      - name: Install Python test dependencies
+        run: python -m pip install 'playwright>=1.50,<2' 'Pillow>=10,<13'
 
-      - run: python -m unittest discover -s tests -p test_study_bank_v187.py
+      - name: Python study regression tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python -m unittest discover -s tests -p test_study_lessons.py
+          python -m unittest discover -s tests -p test_study_bank_v187.py
+          python -m unittest discover -s tests -p test_study_catalog.py
 
-      - run: python -m pip install 'playwright>=1.50,<2'
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
 
-      - run: python -m playwright install --with-deps chromium
+      - name: Study browser smoke test
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python tools/study_web_smoke.py
 
-      - run: python tools/study_web_smoke.py
+      - name: Visual Lab browser smoke test
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python tools/visual_lab_smoke.py
 
-      - run: python tools/visual_lab_smoke.py
-
-      - run: python tools/cognitive_studio_smoke.py
+      - name: Cognitive Studio and Concept Graph browser test
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python tools/cognitive_studio_smoke.py
